@@ -20,6 +20,12 @@ export type AssetStatus =
   | 'retired';
 export type SlotStatus = 'available' | 'held' | 'used' | 'cancelled';
 
+export type PaperDocKind = 'handover' | 'return';
+export type PaperSlipStatus = 'pending' | 'confirmed' | 'rejected';
+export type PaperDetection = 'backfill' | 'correction';
+export type PaperEffect = 'live-loan' | 'time-correction' | 'historical';
+export type DifferenceMetric = 'handedOver' | 'handedOverLate' | 'returned';
+
 export interface Actor {
   readonly id: string;
   readonly role: StaffRole;
@@ -136,6 +142,15 @@ export interface EventMeta {
   readonly assetId?: string;
   readonly slotId?: string;
   readonly reason?: string;
+  readonly satisfactory?: boolean;
+  readonly publicationId?: string;
+  readonly paperId?: string;
+  readonly confirmationId?: string;
+  readonly paperReceipt?: string;
+  readonly docKind?: PaperDocKind;
+  readonly month?: string;
+  readonly metric?: DifferenceMetric;
+  readonly delta?: number;
 }
 
 export interface Audit {
@@ -146,10 +161,168 @@ export interface Audit {
   readonly metadata: EventMeta;
 }
 
+export interface PaperMatch {
+  readonly caseId: string;
+  readonly status: CaseStatus;
+  readonly relation: 'provided' | 'awaiting-handover' | 'event-receipt' | 'asset-history';
+  readonly fittingAt?: string;
+  readonly fittingSatisfactory?: boolean;
+  readonly handoverReceipt?: string;
+  readonly handoverAt?: string;
+  readonly returnReceipt?: string;
+  readonly returnedAt?: string;
+}
+
+export interface PaperTargetRef {
+  readonly caseId: string;
+  readonly event: 'handover' | 'returnReceipt';
+  readonly receipt: string;
+  readonly previousAt: string;
+}
+
+export interface PaperReview {
+  readonly decision: 'confirmed' | 'rejected';
+  readonly by: string;
+  readonly at: string;
+  readonly reason: string;
+  readonly confirmationId?: string;
+  readonly occurredAt?: string;
+  readonly dueAt?: string;
+}
+
+export interface PaperSlip {
+  readonly id: string;
+  readonly station: string;
+  readonly paperReceipt: string;
+  readonly docKind: PaperDocKind;
+  readonly status: PaperSlipStatus;
+  readonly version: number;
+  readonly submittedBy: string;
+  readonly submittedAt: string;
+  /** Time written on the paper document when the staff submitted the backfill. */
+  readonly claimedOccurredAt: string;
+  /** Effective time after supervisor verification (equals claimed until confirmed). */
+  readonly occurredAt: string;
+  readonly serial: string;
+  readonly assetId: string;
+  readonly caseId?: string;
+  readonly dueAt?: string;
+  readonly note?: string;
+  readonly evidence?: string;
+  /** Machine-detected ordering/overlap codes; non-empty means 待核查. */
+  readonly issues: readonly string[];
+  /** True when submission detected an ordering or custody-overlap conflict. */
+  readonly flagged: boolean;
+  readonly matches: readonly PaperMatch[];
+  readonly detected: PaperDetection;
+  readonly target?: PaperTargetRef;
+  readonly effect?: PaperEffect;
+  /** Where the confirmed fact is counted: a live case event or the paper ledger. */
+  readonly countedVia?: 'case-event' | 'paper-fact';
+  readonly review?: PaperReview;
+}
+
+export interface MonthDelta {
+  readonly month: string;
+  readonly from: string;
+  readonly until: string;
+  readonly metric: DifferenceMetric;
+  readonly delta: number;
+}
+
+export interface PaperFact {
+  readonly docKind: PaperDocKind;
+  readonly assetId: string;
+  readonly serial: string;
+  readonly caseId?: string;
+  readonly occurredAt: string;
+  readonly dueAt?: string;
+  readonly previousAt?: string;
+  readonly effect: PaperEffect;
+}
+
+export interface PaperConfirmation {
+  readonly id: string;
+  readonly station: string;
+  readonly version: number;
+  readonly paperId: string;
+  readonly paperReceipt: string;
+  readonly docKind: PaperDocKind;
+  readonly decision: 'confirmed';
+  readonly kind: PaperDetection;
+  readonly at: string;
+  readonly actor: string;
+  readonly reason: string;
+  readonly evidence?: string;
+  readonly fact: PaperFact;
+  readonly monthDeltas: readonly MonthDelta[];
+}
+
+export interface ReportDifference {
+  readonly id: string;
+  readonly station: string;
+  readonly version: number;
+  readonly confirmationId: string;
+  readonly paperId: string;
+  readonly paperReceipt: string;
+  readonly publicationId?: string;
+  readonly month: string;
+  readonly from: string;
+  readonly until: string;
+  readonly metric: DifferenceMetric;
+  readonly delta: number;
+  readonly at: string;
+  readonly actor: string;
+  readonly reason: string;
+}
+
+export interface KindActivityTotals {
+  readonly kind: EquipmentKind;
+  opened: number;
+  completedFitting: number;
+  satisfactoryFitting: number;
+  handedOver: number;
+  handedOverLate: number;
+  returned: number;
+  closed: number;
+  redirectedIn: number;
+  redirectedOut: number;
+  active: number;
+  overdue: number;
+}
+
+export interface ActivityReportData {
+  readonly station: string;
+  readonly eventRange: {readonly from: string; readonly until: string};
+  readonly currentAtSequence: number;
+  readonly kinds: readonly KindActivityTotals[];
+  readonly actions: Readonly<Record<string, number>>;
+}
+
+export interface MonthlyPublication {
+  readonly id: string;
+  readonly station: string;
+  readonly version: number;
+  readonly month: string;
+  readonly from: string;
+  readonly until: string;
+  readonly publishedAt: string;
+  readonly publishedBy: string;
+  /** Journal sequence whose view produced the frozen report. */
+  readonly sequence: number;
+  readonly note?: string;
+  /** The exact report as it was when the supervisor published the month. */
+  readonly report: ActivityReportData;
+}
+
 export type Change =
   | {readonly kind: 'case'; readonly value: CaseRecord}
   | {readonly kind: 'asset'; readonly value: Asset}
-  | {readonly kind: 'slot'; readonly value: Slot};
+  | {readonly kind: 'slot'; readonly value: Slot}
+  | {readonly kind: 'paper'; readonly value: PaperSlip}
+  | {readonly kind: 'publication'; readonly value: MonthlyPublication}
+  | {readonly kind: 'confirmation'; readonly value: PaperConfirmation}
+  | {readonly kind: 'difference'; readonly value: ReportDifference};
 
 export interface ChangeSet {
   readonly changes: readonly Change[];

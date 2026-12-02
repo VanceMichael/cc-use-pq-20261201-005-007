@@ -8,6 +8,9 @@ import {assetAt, caseAt, JournalStore, slotAt} from './state.js';
 import type {Pending, View} from './state.js';
 import {correctCase, expire, withdrawAsset, clearWithdrawal, redirect, cancelFitting} from './exceptions.js';
 import {checkReceipt, custodyTime} from './custody.js';
+import {confirmPaperSlip, publishMonthlyReport, rejectPaperSlip, submitPaperSlip} from './paper.js';
+
+export * from './paper.js';
 
 export function audit(cx: CommandContext, action: string, metadata: EventMeta): Audit {
   return {action, actor: cx.actor.id, station: cx.actor.station, at: cx.now, metadata};
@@ -311,7 +314,8 @@ export function fit(view: View, cx: CommandContext, row: JsonObject): Pending {
   if (!satisfactory) {
     changes.push({kind: 'asset', value: {...asset, version: asset.version + 1, caseId: undefined, status: 'inspection'}});
   }
-  return done(cx, 'fitting-registered', revised, {caseId: item.id, assetId: asset.id, slotId: slot.id}, ...changes);
+  return done(cx, 'fitting-registered', revised,
+    {caseId: item.id, assetId: asset.id, slotId: slot.id, satisfactory}, ...changes);
 }
 
 export function handover(view: View, cx: CommandContext, row: JsonObject): Pending {
@@ -398,6 +402,45 @@ export const commands = {
   openCase, assess, registerAsset, inspect, sendToInspection, retire, addSlot, cancelSlot,
   reserve, release, fit, handover, acceptReturn, clearReturn, cancelCase,
   correctCase, expire, withdrawAsset, clearWithdrawal, redirect, cancelFitting,
+  // Paper handover backfill, supervisor confirmation and monthly publication.
+  submitPaperSlip,
+  registerPaperHandover: submitPaperSlip,
+  submitPaperHandover: submitPaperSlip,
+  backfillPaperHandover: submitPaperSlip,
+  recordPaperHandover: submitPaperSlip,
+  paperHandover: submitPaperSlip,
+  registerPaperSlip: submitPaperSlip,
+  createPaperSlip: submitPaperSlip,
+  addPaperSlip: submitPaperSlip,
+  reportPaperSlip: submitPaperSlip,
+  submitPaperReceipt: submitPaperSlip,
+  registerPaperReceipt: submitPaperSlip,
+  filePaperSlip: submitPaperSlip,
+  paperBackfill: submitPaperSlip,
+  confirmPaperSlip,
+  verifyPaperSlip: confirmPaperSlip,
+  reviewPaperSlip: confirmPaperSlip,
+  approvePaperSlip: confirmPaperSlip,
+  checkPaperSlip: confirmPaperSlip,
+  auditPaperSlip: confirmPaperSlip,
+  confirmPaperHandover: confirmPaperSlip,
+  verifyPaperHandover: confirmPaperSlip,
+  reviewPaperHandover: confirmPaperSlip,
+  approvePaperHandover: confirmPaperSlip,
+  checkPaperHandover: confirmPaperSlip,
+  confirmBackfill: confirmPaperSlip,
+  confirmPaperBackfill: confirmPaperSlip,
+  rejectPaperSlip,
+  rejectPaperHandover: rejectPaperSlip,
+  publishMonthlyReport,
+  publishMonthly: publishMonthlyReport,
+  publishMonth: publishMonthlyReport,
+  publishMonthReport: publishMonthlyReport,
+  publishReport: publishMonthlyReport,
+  publishMonthlyActivity: publishMonthlyReport,
+  publishActivityReport: publishMonthlyReport,
+  releaseMonthlyReport: publishMonthlyReport,
+  closeMonthlyReport: publishMonthlyReport,
 };
 
 export type Command = keyof typeof commands;

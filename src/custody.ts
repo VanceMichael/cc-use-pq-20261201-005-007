@@ -1,10 +1,19 @@
-import type {Actor, CaseRecord} from './contracts.js';
+import type {Actor, CaseRecord, PaperSlip} from './contracts.js';
 import {assertRole, fail, present} from './contracts.js';
 import type {View} from './state.js';
 
 type ReceiptKind = 'handover' | 'returnReceipt';
 
 const receiptKinds = ['handover', 'returnReceipt'] as const;
+
+function paperReceiptMatch(view: View, station: string, id: string): PaperSlip | undefined {
+  for (const slip of view.papers.values()) {
+    if (slip.station === station && slip.paperReceipt === id && slip.status !== 'rejected') {
+      return slip;
+    }
+  }
+  return undefined;
+}
 
 interface CustodyItem {
   readonly caseId: string;
@@ -51,20 +60,41 @@ export function checkReceipt(view: View, actor: Actor, id: string, kind: Receipt
     const role = kind === 'handover' ? 'handover' : 'return';
     return fail('receipt_exists', 'This ' + role + ' receipt identifier has already been used');
   }
+  const paper = paperReceiptMatch(view, actor.station, id);
+  if (paper) {
+    return fail('receipt_exists', 'Paper receipt ' + id + ' is already registered as a paper slip (' + paper.status + ')');
+  }
   return id;
 }
 
 export function receiptLookup(view: View, actor: Actor, id: string) {
   assertRole(actor, 'dispatch', 'stock', 'supervisor');
   const match = itemForReceipt(view, actor.station, id);
-  if (!match) {
-    return fail('not_found', 'Custody receipt was not recorded at this station', 404);
+  if (match) {
+    const asset = present(view.assets.get(present(match.item.hold, 'Allocation').assetId), 'Asset');
+    return {
+      source: 'custody' as const,
+      sequence: view.sequence, caseId: match.item.id, caseStatus: match.item.status,
+      assetId: asset.id, serial: asset.serial, kind: match.kind, receipt: match.item[match.kind],
+    };
   }
-  const asset = present(view.assets.get(present(match.item.hold, 'Allocation').assetId), 'Asset');
-  return {
-    sequence: view.sequence, caseId: match.item.id, caseStatus: match.item.status,
-    assetId: asset.id, serial: asset.serial, kind: match.kind, receipt: match.item[match.kind],
-  };
+  const paper = paperReceiptMatch(view, actor.station, id)
+    ?? [...view.papers.values()].find(slip => slip.station === actor.station && slip.paperReceipt === id);
+  if (paper) {
+    const asset = view.assets.get(paper.assetId);
+    const confirmation = paper.review?.confirmationId
+      ? view.confirmations.get(paper.review.confirmationId)
+      : undefined;
+    return {
+      source: 'paper' as const,
+      sequence: view.sequence, paperId: paper.id, caseId: paper.caseId,
+      caseStatus: paper.status, paperStatus: paper.status,
+      assetId: paper.assetId, serial: asset?.serial ?? paper.serial,
+      kind: paper.docKind, receipt: paper.paperReceipt, occurredAt: paper.occurredAt,
+      issues: paper.issues, effect: paper.effect, confirmationId: paper.review?.confirmationId ?? confirmation?.id,
+    };
+  }
+  return fail('not_found', 'Custody receipt was not recorded at this station', 404);
 }
 
 export function custodyDesk(view: View, actor: Actor, at: string) {

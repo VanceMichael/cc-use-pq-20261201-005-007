@@ -1,12 +1,10 @@
-import type {Actor, Asset, Audit, CaseRecord, EquipmentKind, Slot} from './contracts.js';
-import {assertRole, equipmentKinds, fail} from './contracts.js';
+import type {Actor, Asset, Audit, CaseRecord, Slot} from './contracts.js';
+import {assertRole, fail} from './contracts.js';
+import {buildActivity, type Range} from './activity.js';
 import {candidatePlans} from './planning.js';
-import type {TraceEntry, View} from './state.js';
+import type {View} from './state.js';
 
-export interface Range {
-  readonly from: string;
-  readonly until: string;
-}
+export type {Range} from './activity.js';
 
 const compareId = (a: {id: string}, b: {id: string}) => a.id.localeCompare(b.id, 'en');
 
@@ -17,78 +15,7 @@ function validateRange(range: Range): void {
   }
 }
 
-function during(stamp: string | undefined, range: Range): boolean {
-  return typeof stamp === 'string' && range.from <= stamp && stamp < range.until;
-}
-
-function active(item: CaseRecord): boolean {
-  return item.status !== 'closed' && item.status !== 'cancelled';
-}
-
-interface KindTotals {
-  readonly kind: EquipmentKind;
-  opened: number;
-  completedFitting: number;
-  satisfactoryFitting: number;
-  handedOver: number;
-  handedOverLate: number;
-  returned: number;
-  closed: number;
-  redirectedIn: number;
-  redirectedOut: number;
-  active: number;
-  overdue: number;
-}
-
-function newKind(kind: EquipmentKind): KindTotals {
-  return {
-    kind, opened: 0, completedFitting: 0, satisfactoryFitting: 0, handedOver: 0,
-    handedOverLate: 0, returned: 0, closed: 0, redirectedIn: 0, redirectedOut: 0,
-    active: 0, overdue: 0,
-  };
-}
-
-function byAction(rows: readonly TraceEntry[]): Map<string, number> {
-  const totals = new Map<string, number>();
-  for (const row of rows) {
-    totals.set(row.action, (totals.get(row.action) ?? 0) + 1);
-  }
-  return totals;
-}
-
-function countableActivity(
-  counts: KindTotals,
-  action: string,
-  late: boolean,
-  satisfactory: boolean,
-): void {
-  switch (action) {
-    case 'case-opened':
-      counts.opened += 1;
-      break;
-    case 'fitting-registered':
-      counts.completedFitting += 1;
-      counts.satisfactoryFitting += Number(satisfactory);
-      break;
-    case 'equipment-handed-over':
-      counts.handedOver += 1;
-      counts.handedOverLate += Number(late);
-      break;
-    case 'equipment-returned':
-      counts.returned += 1;
-      break;
-    case 'return-cleared':
-    case 'case-cancelled':
-      counts.closed += 1;
-      break;
-    case 'case-redirected':
-      counts.redirectedOut += 1;
-      break;
-    case 'redirected-case-received':
-      counts.redirectedIn += 1;
-      break;
-  }
-}
+export {buildActivity};
 
 export function stationActivity(
   view: View,
@@ -98,45 +25,7 @@ export function stationActivity(
 ) {
   assertRole(actor, 'supervisor');
   validateRange(range);
-  const relevant = view.audits.filter(event => event.station === actor.station && during(event.at, range));
-  const totals = new Map(equipmentKinds.map(kind => [kind, newKind(kind)]));
-  for (const event of relevant) {
-    const id = event.metadata.caseId;
-    if (!id || ![
-      'case-opened', 'fitting-registered', 'equipment-handed-over', 'equipment-returned',
-      'return-cleared', 'case-cancelled', 'case-redirected', 'redirected-case-received',
-    ].includes(event.action)) {
-      continue;
-    }
-    const item = getSnapshot(event.sequence).cases.get(id);
-    if (!item) {
-      throw new Error('Case audit cannot be matched to its committed record');
-    }
-    const row = totals.get(item.requestedKind);
-    if (!row) {
-      throw new Error('Case has an unknown equipment kind');
-    }
-    countableActivity(row, event.action, Boolean(item.handover && item.handover.at > item.targetAt),
-      item.fitting?.satisfactory === true);
-  }
-  for (const item of view.cases.values()) {
-    if (item.station !== actor.station || !active(item)) {
-      continue;
-    }
-    const row = totals.get(item.requestedKind);
-    if (!row) {
-      throw new Error('Case has an unknown equipment kind');
-    }
-    row.active += 1;
-    row.overdue += Number(item.targetAt < range.until && !item.handover);
-  }
-  return {
-    station: actor.station,
-    eventRange: range,
-    currentAtSequence: view.sequence,
-    kinds: [...totals.values()],
-    actions: Object.fromEntries([...byAction(relevant)].sort(([a], [b]) => a.localeCompare(b))),
-  };
+  return buildActivity(view, actor, range, getSnapshot);
 }
 
 interface InspectionTask {

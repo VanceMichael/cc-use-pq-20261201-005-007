@@ -9,6 +9,10 @@ import type {JournalStore} from './state.js';
 import {allocationWorklist, assetHistory, exceptionDesk, stationActivity} from './reporting.js';
 import {inventoryCapacity, previewSchedule} from './schedule.js';
 import {custodyDesk, receiptLookup} from './custody.js';
+import {
+  confirmationDetail, listConfirmations, listDifferences, listPublications,
+  paperDesk, paperDetail, publicationDetail,
+} from './paper.js';
 
 interface StaffEntry {
   readonly hash: Buffer;
@@ -166,6 +170,51 @@ function getRoute(store: JournalStore, actor: Actor, url: URL, now: string): unk
   if (receipt) {
     const id = key({id: receipt}, 'id');
     return receiptLookup(view, actor, id);
+  }
+  if (url.pathname === '/paper-slips' || url.pathname === '/paper-handovers' || url.pathname === '/paper' || url.pathname === '/papers') {
+    return paperDesk(view, actor, {
+      status: singleParameter(url, 'status'),
+      docKind: singleParameter(url, 'docKind'),
+      month: singleParameter(url, 'month'),
+      receipt: singleParameter(url, 'receipt'),
+    });
+  }
+  const paperTarget = /^\/(?:paper-slips|paper-handovers|papers)\/([^/]+)$/.exec(url.pathname)?.[1];
+  if (paperTarget) {
+    const id = key({id: paperTarget}, 'id');
+    return paperDetail(view, actor, id);
+  }
+  const paperReceiptRoute = /^\/paper-receipts\/([^/]+)$/.exec(url.pathname)?.[1];
+  if (paperReceiptRoute) {
+    const id = key({id: paperReceiptRoute}, 'id');
+    return receiptLookup(view, actor, id);
+  }
+  if (url.pathname === '/reports/monthly' || url.pathname === '/monthly-reports') {
+    return listPublications(view, actor);
+  }
+  const monthlyPublication = /^\/(?:reports\/monthly|monthly-reports)\/([^/]+)$/.exec(url.pathname)?.[1];
+  if (monthlyPublication) {
+    const id = key({id: monthlyPublication}, 'id');
+    return publicationDetail(view, actor, id);
+  }
+  if (url.pathname === '/reports/differences' || url.pathname === '/reports/corrections' || url.pathname === '/corrections' || url.pathname === '/reports/adjustments') {
+    return listDifferences(view, actor, {
+      month: singleParameter(url, 'month'),
+      publicationId: singleParameter(url, 'publicationId'),
+      confirmationId: singleParameter(url, 'confirmationId'),
+      paperReceipt: singleParameter(url, 'paperReceipt'),
+    });
+  }
+  if (url.pathname === '/confirmations' || url.pathname === '/paper-confirmations') {
+    return listConfirmations(view, actor, {
+      confirmationId: singleParameter(url, 'confirmationId'),
+      paperReceipt: singleParameter(url, 'paperReceipt'),
+    });
+  }
+  const confirmation = /^\/(?:confirmations|paper-confirmations)\/([^/]+)$/.exec(url.pathname)?.[1];
+  if (confirmation) {
+    const id = key({id: confirmation}, 'id');
+    return confirmationDetail(view, actor, id);
   }
   if (url.pathname === '/reports/activity') {
     const from = instant({from: singleParameter(url, 'from')}, 'from');

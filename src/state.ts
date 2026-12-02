@@ -1,7 +1,7 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
-import type {Actor, Asset, Audit, CaseRecord, ChangeSet, Result, Slot} from './contracts.js';
+import type {Actor, Asset, Audit, CaseRecord, ChangeSet, MonthlyPublication, PaperConfirmation, PaperSlip, ReportDifference, Result, Slot} from './contracts.js';
 import {DeskError, fail, present} from './contracts.js';
 
 export interface View {
@@ -9,6 +9,10 @@ export interface View {
   readonly cases: ReadonlyMap<string, CaseRecord>;
   readonly assets: ReadonlyMap<string, Asset>;
   readonly slots: ReadonlyMap<string, Slot>;
+  readonly papers: ReadonlyMap<string, PaperSlip>;
+  readonly publications: ReadonlyMap<string, MonthlyPublication>;
+  readonly confirmations: ReadonlyMap<string, PaperConfirmation>;
+  readonly differences: ReadonlyMap<string, ReportDifference>;
   readonly audits: readonly TraceEntry[];
 }
 
@@ -66,7 +70,11 @@ function receiptKey(actor: Actor, key: string): string {
 }
 
 function empty(): View {
-  return {sequence: 0, cases: new Map(), assets: new Map(), slots: new Map(), audits: []};
+  return {
+    sequence: 0, cases: new Map(), assets: new Map(), slots: new Map(),
+    papers: new Map(), publications: new Map(), confirmations: new Map(),
+    differences: new Map(), audits: [],
+  };
 }
 
 function advanced<T extends {id: string; version: number}>(
@@ -140,6 +148,10 @@ function apply(view: View, entry: Commit): View {
   const cases = new Map(view.cases);
   const assets = new Map(view.assets);
   const slots = new Map(view.slots);
+  const papers = new Map(view.papers);
+  const publications = new Map(view.publications);
+  const confirmations = new Map(view.confirmations);
+  const differences = new Map(view.differences);
   for (const change of entry.changes) {
     switch (change.kind) {
       case 'case':
@@ -151,12 +163,27 @@ function apply(view: View, entry: Commit): View {
       case 'slot':
         advanced(slots, change.value);
         break;
+      case 'paper':
+        advanced(papers, change.value);
+        break;
+      case 'publication':
+        advanced(publications, change.value);
+        break;
+      case 'confirmation':
+        advanced(confirmations, change.value);
+        break;
+      case 'difference':
+        advanced(differences, change.value);
+        break;
       default:
         throw new Error('Unsupported journal record type');
     }
   }
   const audits = [...view.audits, ...entry.audits.map(audit => ({...audit, sequence: entry.sequence}))];
-  const next = {sequence: entry.sequence, cases, assets, slots, audits};
+  const next = {
+    sequence: entry.sequence, cases, assets, slots, papers, publications,
+    confirmations, differences, audits,
+  };
   validateLinks(next);
   return next;
 }

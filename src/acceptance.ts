@@ -134,6 +134,75 @@ async function accept(): Promise<void> {
     const returns = await get<{items: {status: string}[]}>('stock', '/stock');
     assert.equal(returns.items[0]?.status, 'maintenance');
     checks.push({name: 'return', observed: 'Returned stock stayed out of circulation while a withdrawal notice was open'});
+
+    // Paper handover backfill and monthly report correction (problem 007).
+    await command('stock', 'registerAsset', {
+      id: 'chair-paper', serial: 'paper-serial-1', kind: 'wheelchair', widthMm: 520,
+      loadKg: 200, features: ['foldable'],
+    });
+    await command('stock', 'inspect', {
+      assetId: 'chair-paper', assetVersion: 1, passed: true, note: 'Checked for paper flow',
+    });
+    now = '2026-10-20T08:00:00.000Z';
+    await command('assessor', 'addSlot', {
+      id: 'slot-paper', specialist: 'assessor', kinds: ['wheelchair'],
+      startsAt: '2026-10-20T09:00:00.000Z', endsAt: '2026-10-20T09:30:00.000Z',
+    });
+    await command('intake', 'openCase', {
+      id: 'paper-case',
+      applicant: {reference: 'paper-local', contactChannel: 'station desk', district: 'east-village'},
+      requestedKind: 'wheelchair', priority: 'routine', targetAt: '2026-10-20T12:00:00.000Z',
+    });
+    await command('assessor', 'assess', {
+      caseId: 'paper-case', caseVersion: 1, evidence: 'Measured for the paper case',
+      profile: {kind: 'wheelchair', minWidthMm: 480, maxWidthMm: 530, loadKg: 100, requiredFeatures: ['foldable']},
+    });
+    await command('intake', 'reserve', {
+      caseId: 'paper-case', caseVersion: 2, assetId: 'chair-paper', assetVersion: 2,
+      slotId: 'slot-paper', slotVersion: 1,
+    });
+    now = '2026-10-20T09:04:00.000Z';
+    await command('assessor', 'fit', {
+      caseId: 'paper-case', caseVersion: 3, satisfactory: true, evidence: 'Fitting accepted',
+    });
+    // November 1: the supervisor publishes October while the paper slip is still unentered.
+    now = '2026-11-01T09:00:00.000Z';
+    const paperPub = await command('supervisor', 'publishMonthlyReport', {month: '2026-10', note: 'October closed before late slips'});
+    assert.equal(paperPub.id, 'pub-east-2026-10');
+    const publishedBefore = await get<{
+      original: {kinds: {kind: string; handedOver: number}[]};
+    }>('supervisor', '/reports/monthly/pub-east-2026-10');
+    const octWheelchairBefore = publishedBefore.original.kinds.find(row => row.kind === 'wheelchair')?.handedOver ?? 0;
+    assert.equal(octWheelchairBefore, 1);
+    // November 2: the paper slip arrives with the real October time and is confirmed.
+    now = '2026-11-02T10:00:00.000Z';
+    const paperSubmitted = await command('dispatch', 'submitPaperSlip', {
+      id: 'paper-slip-1', paperReceipt: 'PAPER-OCT-001', docKind: 'handover',
+      occurredAt: '2026-10-20T10:30:00.000Z', serial: 'paper-serial-1', caseId: 'paper-case',
+      dueAt: '2026-11-20T10:30:00.000Z',
+    });
+    assert.equal(paperSubmitted.status, 'pending');
+    const paperConfirmed = await command('supervisor', 'confirmPaperSlip', {
+      paperId: 'paper-slip-1', paperVersion: 1, reason: 'Paper number, serial and fitting history agree',
+    }) as BasicResponse & {confirmationId?: string; effect?: string};
+    assert.equal(paperConfirmed.status, 'confirmed');
+    assert.equal(paperConfirmed.effect, 'live-loan');
+    const paperConfId = paperConfirmed.confirmationId as string;
+    const paperDiffs = await get<{items: {delta: number; month: string}[]}>(
+      'supervisor', '/reports/differences?confirmationId=' + paperConfId,
+    );
+    assert.equal(paperDiffs.items.length, 1);
+    assert.equal(paperDiffs.items[0]?.month, '2026-10');
+    assert.equal(paperDiffs.items[0]?.delta, 1);
+    const publishedAfter = await get<{
+      original: {kinds: {kind: string; handedOver: number}[]};
+      current: {kinds: {kind: string; handedOver: number}[]};
+    }>('supervisor', '/reports/monthly/pub-east-2026-10');
+    assert.equal(publishedAfter.original.kinds.find(row => row.kind === 'wheelchair')?.handedOver, octWheelchairBefore);
+    assert.equal(publishedAfter.current.kinds.find(row => row.kind === 'wheelchair')?.handedOver, octWheelchairBefore + 1);
+    const paperCustody = await get<{items: {caseId: string; handoverReceipt: string}[]}>('dispatch', '/custody');
+    assert.equal(paperCustody.items.find(row => row.caseId === 'paper-case')?.handoverReceipt, 'PAPER-OCT-001');
+    checks.push({name: 'paper-backfill', observed: 'The published October original stayed frozen while the confirmed late slip added one traceable October difference and updated the current loan'});
     await close();
     store = new JournalStore(journal);
     server = await listen();
@@ -142,7 +211,18 @@ async function accept(): Promise<void> {
     assert.equal(item.status, 'closed');
     const history = await get<{items: {action: string}[]}>('supervisor', '/cases/sample-case/history');
     assert.equal(history.items.filter(row => row.action === 'case-opened').length, 1);
-    checks.push({name: 'restart', observed: 'Closed case, recall and the original command receipt survived reopening'});
+    const restartedPaperDiffs = await get<{items: unknown[]}>(
+      'supervisor', '/reports/differences?confirmationId=' + paperConfId,
+    );
+    assert.equal(restartedPaperDiffs.items.length, 1);
+    const restartedPaperPub = await get<{original: {kinds: {kind: string; handedOver: number}[]}}>(
+      'supervisor', '/reports/monthly/pub-east-2026-10',
+    );
+    assert.equal(restartedPaperPub.original.kinds.find(row => row.kind === 'wheelchair')?.handedOver, octWheelchairBefore);
+    const restartedSlip = await get<{slip: {status: string; effect: string}}>('dispatch', '/paper-slips/paper-slip-1');
+    assert.equal(restartedSlip.slip.status, 'confirmed');
+    assert.equal(restartedSlip.slip.effect, 'live-loan');
+    checks.push({name: 'restart', observed: 'Closed case, recall, original receipt, the published monthly original and the confirmed difference survived reopening'});
     process.stdout.write(JSON.stringify({checks}, null, 2) + '\n');
   } finally {
     await close();
